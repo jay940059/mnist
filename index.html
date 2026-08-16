@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>AI 手寫數字辨識器</title>
+
+    <!-- TensorFlow.js -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+
+    <!-- Teachable Machine 圖片分類套件 -->
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+    <style>
+        /* =========================
+           網頁基本設定
+        ========================= */
+
+        body {
+            font-family: Arial, "Microsoft JhengHei", sans-serif;
+            background: #f4f7ff;
+            margin: 0;
+            padding: 40px 20px;
+            text-align: center;
+        }
+
+        /* 主卡片 */
+        .container {
+            max-width: 520px;
+            margin: auto;
+            background: white;
+            padding: 30px;
+            border-radius: 24px;
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            margin-top: 0;
+            font-size: 30px;
+        }
+
+        .description {
+            color: #666;
+            line-height: 1.7;
+            margin-bottom: 20px;
+        }
+
+        /* =========================
+           畫布
+        ========================= */
+
+        canvas {
+            width: 280px;
+            height: 280px;
+
+            /* 真正 Canvas 大小也是 280x280 */
+            background: white;
+
+            border: 4px solid #dfe5f5;
+            border-radius: 20px;
+
+            /* 手機畫圖時不要觸發頁面滑動 */
+            touch-action: none;
+
+            cursor: crosshair;
+
+            box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.06);
+        }
+
+        /* =========================
+           按鈕
+        ========================= */
+
+        .buttons {
+            margin-top: 20px;
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            border: none;
+            padding: 13px 22px;
+            font-size: 17px;
+            border-radius: 12px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        button:hover {
+            transform: scale(1.04);
+        }
+
+        /* 辨識按鈕 */
+        .predict-button {
+            background: #6379f4;
+            color: white;
+        }
+
+        /* 清除按鈕 */
+        .clear-button {
+            background: #eeeeee;
+            color: #444;
+        }
+
+        /* =========================
+           狀態與辨識結果
+        ========================= */
+
+        #status {
+            margin-top: 20px;
+            color: #777;
+            font-size: 16px;
+        }
+
+        #result {
+            display: none;
+            margin-top: 25px;
+            padding: 20px;
+            background: #f8f9ff;
+            border-radius: 18px;
+        }
+
+        .result-label {
+            color: #777;
+            margin-bottom: 5px;
+        }
+
+        /* AI 猜的數字 */
+        #numberResult {
+            font-size: 70px;
+            font-weight: bold;
+            color: #5368e8;
+            margin: 5px;
+        }
+
+        /* 信心度 */
+        #confidence {
+            font-size: 20px;
+            font-weight: bold;
+            margin-bottom: 15px;
+        }
+
+        /* 進度條 */
+        .progress {
+            width: 100%;
+            height: 18px;
+            background: #e4e7f2;
+            border-radius: 20px;
+            overflow: hidden;
+        }
+
+        #confidenceBar {
+            width: 0%;
+            height: 100%;
+            background: #6379f4;
+            border-radius: 20px;
+            transition: width 0.5s;
+        }
+
+        /* 所有數字機率 */
+        #allPredictions {
+            margin-top: 20px;
+            text-align: left;
+            line-height: 1.8;
+            color: #555;
+        }
+
+        @media (max-width: 400px) {
+
+            canvas {
+                width: 250px;
+                height: 250px;
+            }
+
+            .container {
+                padding: 20px 15px;
+            }
+        }
+    </style>
+</head>
+
+
+<body>
+
+    <div class="container">
+
+        <h1>✍️ AI 手寫數字辨識器</h1>
+
+        <p class="description">
+            在下面的畫布寫一個
+            <strong>0 ～ 9</strong> 的數字，
+            <br>
+            看看 AI 能不能猜出來！
+        </p>
+
+
+        <!-- =========================
+             手寫畫布
+        ========================== -->
+
+        <canvas
+            id="drawingCanvas"
+            width="280"
+            height="280">
+        </canvas>
+
+
+        <!-- =========================
+             按鈕
+        ========================== -->
+
+        <div class="buttons">
+
+            <button
+                class="predict-button"
+                onclick="predictNumber()">
+                🤖 開始辨識
+            </button>
+
+            <button
+                class="clear-button"
+                onclick="clearCanvas()">
+                🧹 清除畫布
+            </button>
+
+        </div>
+
+
+        <!-- AI 模型狀態 -->
+        <div id="status">
+            ⏳ AI 模型載入中...
+        </div>
+
+
+        <!-- =========================
+             辨識結果
+        ========================== -->
+
+        <div id="result">
+
+            <div class="result-label">
+                AI 覺得你寫的是
+            </div>
+
+            <div id="numberResult">
+                ?
+            </div>
+
+            <div id="confidence">
+                信心度：0%
+            </div>
+
+            <!-- 信心度進度條 -->
+            <div class="progress">
+                <div id="confidenceBar"></div>
+            </div>
+
+            <!-- 顯示所有分類的機率 -->
+            <div id="allPredictions"></div>
+
+        </div>
+
+    </div>
+
+
+    <script>
+
+        // ==============================
+        // Teachable Machine 模型網址
+        // ==============================
+
+        const MODEL_URL =
+            "https://teachablemachine.withgoogle.com/models/LZbxSXCmT/";
+
+        let model = null;
+
+
+        // ==============================
+        // 載入 AI 模型
+        // ==============================
+
+        async function loadModel() {
+
+            const modelURL =
+                MODEL_URL + "model.json";
+
+            const metadataURL =
+                MODEL_URL + "metadata.json";
+
+            try {
+
+                model = await tmImage.load(
+                    modelURL,
+                    metadataURL
+                );
+
+                document.getElementById("status").innerText =
+                    "✅ AI 準備完成，可以開始寫數字！";
+
+            } catch (error) {
+
+                document.getElementById("status").innerText =
+                    "❌ AI 模型載入失敗";
+
+                console.error(
+                    "模型載入錯誤：",
+                    error
+                );
+            }
+        }
+
+
+        // ==============================
+        // 取得 Canvas
+        // ==============================
+
+        const canvas =
+            document.getElementById("drawingCanvas");
+
+        const ctx =
+            canvas.getContext("2d");
+
+
+        // 是否正在畫圖
+        let isDrawing = false;
+
+        // 是否有畫過東西
+        let hasDrawing = false;
+
+
+        // ==============================
+        // 畫筆設定
+        // ==============================
+
+        ctx.lineWidth = 22;
+
+        ctx.lineCap = "round";
+
+        ctx.lineJoin = "round";
+
+        ctx.strokeStyle = "black";
+
+
+        // ==============================
+        // 初始化白色背景
+        // ==============================
+
+        function resetBackground() {
+
+            ctx.fillStyle = "white";
+
+            ctx.fillRect(
+                0,
+                0,
+                canvas.width,
+                canvas.height
+            );
+
+        }
+
+        resetBackground();
+
+
+        // ==============================
+        // 取得滑鼠 / 手指位置
+        // ==============================
+
+        function getPosition(event) {
+
+            const rect =
+                canvas.getBoundingClientRect();
+
+            /*
+                因為手機畫面中的 Canvas 尺寸
+                可能跟真正 Canvas 尺寸不同，
+                所以需要計算比例
+            */
+
+            const scaleX =
+                canvas.width / rect.width;
+
+            const scaleY =
+                canvas.height / rect.height;
+
+
+            return {
+
+                x:
+                    (event.clientX - rect.left)
+                    * scaleX,
+
+                y:
+                    (event.clientY - rect.top)
+                    * scaleY
+
+            };
+
+        }
+
+
+        // ==============================
+        // 開始畫
+        // ==============================
+
+        canvas.addEventListener(
+            "pointerdown",
+            function (event) {
+
+                isDrawing = true;
+
+                hasDrawing = true;
+
+                const position =
+                    getPosition(event);
+
+                ctx.beginPath();
+
+                ctx.moveTo(
+                    position.x,
+                    position.y
+                );
+
+                /*
+                    捕捉 Pointer，
+                    手指移出 Canvas 一點點
+                    仍然可以正常畫
+                */
+
+                canvas.setPointerCapture(
+                    event.pointerId
+                );
+
+            }
+        );
+
+
+        // ==============================
+        // 畫圖中
+        // ==============================
+
+        canvas.addEventListener(
+            "pointermove",
+            function (event) {
+
+                if (!isDrawing) {
+                    return;
+                }
+
+                const position =
+                    getPosition(event);
+
+                ctx.lineTo(
+                    position.x,
+                    position.y
+                );
+
+                ctx.stroke();
+
+            }
+        );
+
+
+        // ==============================
+        // 停止畫圖
+        // ==============================
+
+        canvas.addEventListener(
+            "pointerup",
+            stopDrawing
+        );
+
+        canvas.addEventListener(
+            "pointercancel",
+            stopDrawing
+        );
+
+
+        function stopDrawing() {
+
+            isDrawing = false;
+
+            ctx.closePath();
+
+        }
+
+
+        // ==============================
+        // 清除畫布
+        // ==============================
+
+        function clearCanvas() {
+
+            // 清空 Canvas
+            ctx.clearRect(
+                0,
+                0,
+                canvas.width,
+                canvas.height
+            );
+
+            // 重新加入白色背景
+            resetBackground();
+
+            hasDrawing = false;
+
+
+            // 隱藏之前的結果
+            document.getElementById("result")
+                .style.display = "none";
+
+
+            document.getElementById("status")
+                .innerText =
+                model
+                    ? "✍️ 請重新寫一個數字！"
+                    : "⏳ AI 模型載入中...";
+
+        }
+
+
+        // ==============================
+        // AI 辨識數字
+        // ==============================
+
+        async function predictNumber() {
+
+            // 模型還沒有載入完成
+            if (!model) {
+
+                alert(
+                    "AI 模型還在載入中，請稍後再試！"
+                );
+
+                return;
+            }
+
+
+            // 使用者還沒有寫東西
+            if (!hasDrawing) {
+
+                alert(
+                    "請先在畫布上寫一個數字！"
+                );
+
+                return;
+            }
+
+
+            document.getElementById("status")
+                .innerText =
+                "🔍 AI 正在辨識你的數字...";
+
+
+            try {
+
+                /*
+                    直接把 Canvas
+                    丟給 Teachable Machine 模型辨識
+                */
+
+                const predictions =
+                    await model.predict(canvas);
+
+
+                // 在 Console 顯示完整結果
+                console.log(predictions);
+
+
+                // ==========================
+                // 找出機率最高的分類
+                // ==========================
+
+                let bestPrediction =
+                    predictions[0];
+
+
+                predictions.forEach(
+                    function (prediction) {
+
+                        if (
+                            prediction.probability >
+                            bestPrediction.probability
+                        ) {
+
+                            bestPrediction =
+                                prediction;
+
+                        }
+
+                    }
+                );
+
+
+                // 信心度轉換成百分比
+                const confidence =
+                    Math.round(
+                        bestPrediction.probability
+                        * 100
+                    );
+
+
+                // ==========================
+                // 顯示 AI 猜的數字
+                // ==========================
+
+                document.getElementById(
+                    "numberResult"
+                ).innerText =
+                    bestPrediction.className;
+
+
+                document.getElementById(
+                    "confidence"
+                ).innerText =
+                    "信心度：" +
+                    confidence +
+                    "%";
+
+
+                // 更新進度條
+                document.getElementById(
+                    "confidenceBar"
+                ).style.width =
+                    confidence + "%";
+
+
+                // ==========================
+                // 顯示 0～9 所有機率
+                // ==========================
+
+                let predictionText =
+                    "<strong>📊 AI 的完整判斷：</strong><br>";
+
+
+                // 依照分類名稱排序
+                const sortedPredictions =
+                    [...predictions].sort(
+                        function (a, b) {
+
+                            return (
+                                Number(a.className) -
+                                Number(b.className)
+                            );
+
+                        }
+                    );
+
+
+                sortedPredictions.forEach(
+                    function (prediction) {
+
+                        const percent =
+                            Math.round(
+                                prediction.probability
+                                * 100
+                            );
+
+
+                        predictionText +=
+                            "數字 " +
+                            prediction.className +
+                            "：" +
+                            percent +
+                            "%<br>";
+
+                    }
+                );
+
+
+                document.getElementById(
+                    "allPredictions"
+                ).innerHTML =
+                    predictionText;
+
+
+                // 顯示結果
+                document.getElementById(
+                    "result"
+                ).style.display =
+                    "block";
+
+
+                document.getElementById(
+                    "status"
+                ).innerText =
+                    "✨ 辨識完成！";
+
+
+            } catch (error) {
+
+                console.error(
+                    "辨識錯誤：",
+                    error
+                );
+
+
+                document.getElementById(
+                    "status"
+                ).innerText =
+                    "❌ 辨識失敗，請再試一次";
+
+            }
+
+        }
+
+
+        // ==============================
+        // 網頁開啟時載入模型
+        // ==============================
+
+        loadModel();
+
+    </script>
+
+</body>
+
+</html>
